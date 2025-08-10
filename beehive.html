@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<title>Beehive Construction Simulation</title>
+		<style>
+			:root {
+				--bg: #0f1724;
+				--panel: #0b1220;
+				--accent: #f6c85f;
+				--muted: #9aa9bd;
+			}
+			html,
+			body {
+				height: 100%;
+				margin: 0;
+				font-family: Inter, system-ui, Segoe UI, Arial;
+				background: linear-gradient(180deg, #06121a 0%, #0f1724 100%);
+				color: #e6eef6;
+			}
+			.app {
+				display: grid;
+				grid-template-columns: 1fr 320px;
+				gap: 16px;
+				height: 100vh;
+				padding: 18px;
+			}
+			.canvas-wrap {
+				background: linear-gradient(
+					180deg,
+					rgba(255, 255, 255, 0.02),
+					transparent
+				);
+				border-radius: 12px;
+				padding: 12px;
+				box-shadow: 0 8px 30px rgba(2, 6, 23, 0.6);
+				display: flex;
+				flex-direction: column;
+			}
+			canvas {
+				flex: 1;
+				border-radius: 8px;
+				background: transparent;
+			}
+			.panel {
+				background: rgba(255, 255, 255, 0.03);
+				border-radius: 12px;
+				padding: 16px;
+				color: var(--muted);
+				display: flex;
+				flex-direction: column;
+				gap: 12px;
+			}
+			h2 {
+				margin: 0;
+				color: #fff;
+				font-size: 16px;
+			}
+			label {
+				font-size: 13px;
+				color: var(--muted);
+			}
+			.controls {
+				display: flex;
+				gap: 8px;
+				align-items: center;
+			}
+			input[type="range"] {
+				width: 100%;
+			}
+			.stat-row {
+				display: flex;
+				justify-content: space-between;
+				font-size: 13px;
+				color: #cfe8ff;
+			}
+			.btn {
+				background: var(--accent);
+				border: none;
+				padding: 8px 10px;
+				border-radius: 8px;
+				color: #111;
+				font-weight: 600;
+				cursor: pointer;
+			}
+			.secondary {
+				background: transparent;
+				border: 1px solid rgba(255, 255, 255, 0.06);
+				color: var(--muted);
+			}
+			.small {
+				font-size: 12px;
+			}
+			footer {
+				font-size: 12px;
+				color: var(--muted);
+				padding-top: 6px;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="app">
+			<div class="canvas-wrap">
+				<div
+					style="
+						display: flex;
+						align-items: center;
+						justify-content: space-between;
+						margin-bottom: 8px;
+					"
+				>
+					<h2>Beehive Construction — Visual Simulation</h2>
+					<div style="font-size: 12px; color: var(--muted)">
+						Hex cells forming • worker bees • honey storage
+					</div>
+				</div>
+				<canvas id="c"></canvas>
+				<div
+					style="display: flex; justify-content: space-between; margin-top: 8px"
+				>
+					<div style="color: var(--muted); font-size: 13px">
+						Click canvas to add a bee source
+					</div>
+					<div style="color: var(--muted); font-size: 13px" id="fps">
+						FPS: --
+					</div>
+				</div>
+			</div>
+
+			<aside class="panel">
+				<div>
+					<label>Colony size: <span id="colonyVal">40</span> workers</label>
+					<input id="colony" type="range" min="1" max="200" value="40" />
+				</div>
+
+				<div>
+					<label>Resources available: <span id="resVal">60</span></label>
+					<input id="resources" type="range" min="0" max="100" value="60" />
+				</div>
+
+				<div>
+					<label>Build speed multiplier: <span id="speedVal">1.0</span>x</label>
+					<input
+						id="speed"
+						type="range"
+						min="0.2"
+						max="3"
+						step="0.1"
+						value="1"
+					/>
+				</div>
+
+				<div class="stat-row">
+					<div>Cells built</div>
+					<div id="built">0</div>
+				</div>
+				<div class="stat-row">
+					<div>Honey stored</div>
+					<div id="honeyAmt">0</div>
+				</div>
+
+				<div style="display: flex; gap: 8px">
+					<button id="startBtn" class="btn">Start</button>
+					<button id="pauseBtn" class="btn secondary">Pause</button>
+					<button id="resetBtn" class="btn secondary">Reset</button>
+				</div>
+
+				<div style="padding-top: 6px; color: var(--muted); font-size: 13px">
+					Simulation controls: adjust colony size and resources. More bees =
+					faster construction and more honey collection. Resources control how
+					many new cells can be started.
+				</div>
+
+				<footer>Made with HTML5 Canvas — standalone file. © Simulation</footer>
+			</aside>
+		</div>
+
+		<script>
+			// --- Utility & config ---
+			const canvas = document.getElementById("c");
+			const ctx = canvas.getContext("2d");
+			let W = (canvas.width = window.innerWidth - 380); // approximate, layout handles responsive
+			let H = (canvas.height = window.innerHeight - 80);
+			window.addEventListener("resize", () => {
+				W = canvas.width = canvas.clientWidth;
+				H = canvas.height = canvas.clientHeight;
+			});
+
+			// Controls
+			const colonySlider = document.getElementById("colony");
+			const resourcesSlider = document.getElementById("resources");
+			const speedSlider = document.getElementById("speed");
+			const colonyVal = document.getElementById("colonyVal");
+			const resVal = document.getElementById("resVal");
+			const speedVal = document.getElementById("speedVal");
+			const builtEl = document.getElementById("built");
+			const honeyEl = document.getElementById("honeyAmt");
+			const fpsEl = document.getElementById("fps");
+
+			// Buttons
+			const startBtn = document.getElementById("startBtn");
+			const pauseBtn = document.getElementById("pauseBtn");
+			const resetBtn = document.getElementById("resetBtn");
+
+			let running = false;
+
+			// Hex grid setup
+			const hex = {
+				size: 20, // radius
+				cols: Math.floor(W / (20 * 1.75)),
+				rows: Math.floor(H / (20 * 1.6)),
+			};
+
+			function hexToPixel(q, r, size) {
+				const x = size * ((3 / 2) * q);
+				const y = size * ((Math.sqrt(3) / 2) * q + Math.sqrt(3) * r);
+				return { x, y };
+			}
+
+			// We'll store cells in axial coords
+			let cells = [];
+			let bees = [];
+			let cellCount = 0;
+			let honeyStored = 0;
+			let lastTime = performance.now();
+			let frameCount = 0;
+			let fpsTime = performance.now();
+
+			// Create grid layout centered
+			function initGrid() {
+				cells = [];
+				const size = hex.size;
+				// compute number of rings that fit
+				const margin = 60;
+				const maxW = canvas.width - margin * 2;
+				const maxH = canvas.height - margin * 2;
+				const approxCols = Math.floor(maxW / (size * 1.75));
+				const approxRows = Math.floor(maxH / (size * 1.6));
+				const offsetX = canvas.width / 2;
+				const offsetY = canvas.height / 2;
+
+				// Build a large hexagonal lattice using axial coords in a rectangle window
+				const range = 40; // generous
+				for (let q = -range; q <= range; q++) {
+					for (let r = -range; r <= range; r++) {
+						const p = hexToPixel(q, r, size);
+						const x = p.x + offsetX;
+						const y = p.y + offsetY;
+						// only add if within canvas
+						if (x < margin || x > canvas.width - margin) continue;
+						if (y < margin || y > canvas.height - margin) continue;
+						cells.push({
+							q,
+							r,
+							x,
+							y,
+							built: false,
+							buildProgress: 0,
+							honey: 0,
+						});
+					}
+				}
+				// sort by distance to center (prefer center-first building)
+				cells.sort((a, b) => {
+					const da = (a.x - offsetX) ** 2 + (a.y - offsetY) ** 2;
+					const db = (b.x - offsetX) ** 2 + (b.y - offsetY) ** 2;
+					return da - db;
+				});
+				cellCount = 0;
+				honeyStored = 0;
+				updateStats();
+			}
+
+			initGrid();
+
+			// Worker bees
+			function spawnBees(n) {
+				bees = [];
+				for (let i = 0; i < n; i++) {
+					// start near center
+					const center = {
+						x: canvas.width / 2 + (Math.random() - 0.5) * 40,
+						y: canvas.height / 2 + (Math.random() - 0.5) * 40,
+					};
+					bees.push({
+						x: center.x,
+						y: center.y,
+						speed: 40 + Math.random() * 60,
+						target: null,
+						state: "idle",
+						trail: [],
+					});
+				}
+			}
+
+			spawnBees(+colonySlider.value);
+
+			// Helper: pick a queued cell to build (unbuilt and not currently being built)
+			function nextCellToStart() {
+				// resources limit how many cells can be building concurrently
+				const resourceFactor = resourcesSlider.value / 100;
+				const maxActive = Math.max(1, Math.floor(resourceFactor * 40));
+				const active = cells.filter(
+					(c) => c.built === false && c.buildProgress > 0
+				);
+				if (active.length >= maxActive) return null;
+				// choose first unstarted cell
+				const cell = cells.find((c) => c.buildProgress === 0 && !c.built);
+				return cell || null;
+			}
+
+			// Animation & update
+			function update(dt) {
+				const speedMul = parseFloat(speedSlider.value);
+				// cell building: some cells gradually increase buildProgress based on nearby bees and resources
+				// count idle bees to assign
+				bees.forEach((bee) => {
+					// if no target, pick an interesting target: either building cell or honey cell
+					if (!bee.target) {
+						// prioritize cells with partial progress
+						let targetCell = cells.find(
+							(c) => c.buildProgress > 0 && !c.built && dist(bee, c) < 400
+						);
+						if (!targetCell) {
+							targetCell = cells.find((c) => c.buildProgress === 0 && !c.built);
+						}
+						if (targetCell) bee.target = targetCell;
+					}
+					// move towards target
+					if (bee.target) {
+						const tx = bee.target.x,
+							ty = bee.target.y;
+						const dx = tx - bee.x,
+							dy = ty - bee.y;
+						const d = Math.hypot(dx, dy) || 1;
+						const move = Math.min(bee.speed * dt * 0.001 * speedMul, d);
+						bee.x += (dx / d) * move;
+						bee.y += (dy / d) * move;
+						// leave a trail point
+						bee.trail.push({ x: bee.x, y: bee.y, t: Date.now() });
+						if (bee.trail.length > 20) bee.trail.shift();
+						// if close, work on cell
+						if (d < 8) {
+							// contribute to cell build progress if unbuilt
+							if (!bee.target.built) {
+								const resourceFactor = parseFloat(resourcesSlider.value) / 100;
+								const buildRate =
+									0.8 * resourceFactor * (0.5 + Math.random() * 0.9) * speedMul; // arbitrary
+								bee.target.buildProgress = Math.min(
+									1,
+									bee.target.buildProgress + buildRate * dt * 0.001
+								);
+								if (bee.target.buildProgress >= 1) {
+									bee.target.built = true;
+									bee.target.buildProgress = 1;
+									cellCount++;
+									// when built, maybe store initial honey (random)
+									if (Math.random() < 0.8) {
+										const honeyGain = Math.floor(1 + Math.random() * 5);
+										bee.target.honey = Math.min(10, honeyGain);
+										honeyStored += bee.target.honey;
+									}
+									updateStats();
+								}
+							}
+							// after working, reset target sometimes
+							if (Math.random() < 0.02) bee.target = null;
+						}
+					} else {
+						// roam
+						bee.x += (Math.random() - 0.5) * 10 * dt * 0.06;
+						bee.y += (Math.random() - 0.5) * 10 * dt * 0.06;
+					}
+				});
+
+				// occasionally start new cells if resources and colony allow
+				if (Math.random() < 0.02 * speedMul) {
+					const toStart = nextCellToStart();
+					if (toStart)
+						toStart.buildProgress += 0.02 * (resourcesSlider.value / 100);
+				}
+			}
+
+			function dist(a, b) {
+				return Math.hypot(a.x - b.x, a.y - b.y);
+			}
+
+			// Draw
+			function draw() {
+				ctx.clearRect(0, 0, canvas.width, canvas.height);
+				// background subtle grid
+				// draw cells
+				for (const c of cells) {
+					drawHex(c.x, c.y, hex.size, c);
+				}
+				// draw bee trails
+				for (const b of bees) {
+					if (b.trail.length > 1) {
+						ctx.beginPath();
+						ctx.lineWidth = 1.5;
+						for (let i = 0; i < b.trail.length; i++) {
+							const p = b.trail[i];
+							const alpha = i / b.trail.length;
+							if (i == 0) ctx.moveTo(p.x, p.y);
+							else ctx.lineTo(p.x, p.y);
+						}
+						ctx.strokeStyle = "rgba(246,200,95,0.35)";
+						ctx.stroke();
+					}
+				}
+				// draw bees on top
+				for (const b of bees) {
+					ctx.beginPath();
+					ctx.fillStyle = "#ffd966";
+					ctx.strokeStyle = "rgba(0,0,0,0.25)";
+					ctx.lineWidth = 1;
+					ctx.ellipse(b.x, b.y, 4, 4, 0, 0, Math.PI * 2);
+					ctx.fill();
+					ctx.stroke();
+				}
+			}
+
+			function drawHex(cx, cy, size, cell) {
+				const corners = [];
+				for (let i = 0; i < 6; i++) {
+					const ang = (Math.PI / 180) * (60 * i - 30);
+					corners.push({
+						x: cx + size * Math.cos(ang),
+						y: cy + size * Math.sin(ang),
+					});
+				}
+				// base stroke
+				ctx.beginPath();
+				ctx.moveTo(corners[0].x, corners[0].y);
+				for (let i = 1; i < 6; i++) ctx.lineTo(corners[i].x, corners[i].y);
+				ctx.closePath();
+
+				// determine visual fill based on buildProgress / honey
+				if (cell.built) {
+					// filled, color more golden if honey present
+					const honey = cell.honey || 0;
+					const t = Math.min(1, honey / 10);
+					const r = 246,
+						g = 200,
+						b = 95;
+					ctx.fillStyle = `rgba(${r},${g},${b},${0.45 + 0.45 * t})`;
+					ctx.fill();
+					ctx.strokeStyle = "rgba(255,220,120,0.25)";
+					ctx.lineWidth = 1;
+					ctx.stroke();
+					// small honey level indicator inside
+					if (honey > 0) {
+						ctx.beginPath();
+						ctx.arc(cx, cy, size * 0.35 * (0.4 + honey / 12), 0, Math.PI * 2);
+						ctx.fillStyle = `rgba(255,190,80,${0.7})`;
+						ctx.fill();
+					}
+				} else if (cell.buildProgress > 0) {
+					// partially built: show a growing polygon
+					ctx.save();
+					ctx.globalAlpha = 0.6;
+					ctx.fillStyle = "rgba(180,200,220,0.12)";
+					ctx.fill();
+					ctx.restore();
+					// progress arc
+					ctx.beginPath();
+					ctx.moveTo(cx, cy);
+					ctx.arc(
+						cx,
+						cy,
+						size,
+						-Math.PI / 2,
+						-Math.PI / 2 + cell.buildProgress * 2 * Math.PI
+					);
+					ctx.closePath();
+					ctx.fillStyle = "rgba(246,200,95,0.18)";
+					ctx.fill();
+					ctx.strokeStyle = "rgba(246,200,95,0.22)";
+					ctx.lineWidth = 1;
+					ctx.stroke();
+					ctx.strokeStyle = "rgba(255,255,255,0.03)";
+					ctx.stroke();
+				} else {
+					// empty outline
+					ctx.strokeStyle = "rgba(255,255,255,0.03)";
+					ctx.lineWidth = 1;
+					ctx.stroke();
+				}
+			}
+
+			// Main loop
+			let last = performance.now();
+			function loop(now) {
+				const dt = now - last;
+				last = now;
+				if (running) update(dt);
+				draw();
+				// fps
+				frameCount++;
+				const nowF = performance.now();
+				if (nowF - fpsTime > 500) {
+					fpsEl.textContent = `FPS: ${Math.round(
+						(frameCount * 1000) / (nowF - fpsTime)
+					)}`;
+					fpsTime = nowF;
+					frameCount = 0;
+				}
+				requestAnimationFrame(loop);
+			}
+			requestAnimationFrame(loop);
+
+			// UI bindings
+			colonySlider.addEventListener("input", () => {
+				colonyVal.textContent = colonySlider.value;
+				spawnBees(+colonySlider.value);
+			});
+			resourcesSlider.addEventListener("input", () => {
+				resVal.textContent = resourcesSlider.value;
+				updateStats();
+			});
+			speedSlider.addEventListener("input", () => {
+				speedVal.textContent = Number(speedSlider.value).toFixed(1);
+			});
+
+			startBtn.addEventListener("click", () => {
+				running = true;
+				startBtn.disabled = true;
+				pauseBtn.disabled = false;
+			});
+			pauseBtn.addEventListener("click", () => {
+				running = false;
+				startBtn.disabled = false;
+				pauseBtn.disabled = true;
+			});
+			resetBtn.addEventListener("click", () => {
+				initGrid();
+				spawnBees(+colonySlider.value);
+				running = false;
+				startBtn.disabled = false;
+				pauseBtn.disabled = true;
+			});
+
+			// initialize UI state
+			pauseBtn.disabled = true;
+			colonyVal.textContent = colonySlider.value;
+			resVal.textContent = resourcesSlider.value;
+			speedVal.textContent = Number(speedSlider.value).toFixed(1);
+
+			function updateStats() {
+				builtEl.textContent = cellCount;
+				honeyEl.textContent = honeyStored;
+			}
+
+			// Canvas click to add temporary bee source
+			canvas.addEventListener("click", (e) => {
+				const rect = canvas.getBoundingClientRect();
+				const x = e.clientX - rect.left,
+					y = e.clientY - rect.top;
+				// spawn a cluster of bees near click
+				const n = Math.max(2, Math.min(20, Math.floor(colonySlider.value / 8)));
+				for (let i = 0; i < n; i++) {
+					bees.push({
+						x: x + (Math.random() - 0.5) * 20,
+						y: y + (Math.random() - 0.5) * 20,
+						speed: 40 + Math.random() * 80,
+						target: null,
+						trail: [],
+					});
+				}
+			});
+
+			// small animation: built cells slowly produce honey over time
+			setInterval(() => {
+				if (!running) return;
+				for (const c of cells) {
+					if (c.built) {
+						const produce =
+							Math.random() < 0.06 * (resourcesSlider.value / 100);
+						if (produce) {
+							const inc = Math.random() < 0.5 ? 1 : 0;
+							if (inc) {
+								c.honey = Math.min(10, (c.honey || 0) + 1);
+								honeyStored += 1;
+							}
+						}
+					}
+				}
+				updateStats();
+			}, 1200);
+
+			// initial instructions
+			console.log(
+				"Beehive simulation loaded. Use controls to start/pause, adjust colony size and resources. Click canvas to add bee sources."
+			);
+		</script>
+	</body>
+</html>
